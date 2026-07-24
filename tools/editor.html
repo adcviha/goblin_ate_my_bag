@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Goblin Ate My Bacon — Level Editor</title>
+<style>
+  body { background:#1e1b2e; color:#e8e0d0; font-family:monospace; margin:0; padding:16px; }
+  h1 { font-size:16px; margin:0 0 10px; color:#9ad06a; }
+  #toolbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:10px; }
+  button, select { background:#2e2a44; color:#e8e0d0; border:2px solid #4a4468; padding:6px 10px;
+    font-family:monospace; font-size:13px; cursor:pointer; border-radius:4px; }
+  button:hover { border-color:#9ad06a; }
+  button.active { background:#9ad06a; color:#1e1b2e; border-color:#9ad06a; font-weight:bold; }
+  #wrap { overflow-x:auto; border:2px solid #4a4468; border-radius:4px; display:inline-block; max-width:100%; }
+  canvas { display:block; image-rendering:pixelated; cursor:crosshair; }
+  #io { margin-top:10px; }
+  textarea { width:100%; max-width:900px; height:90px; background:#14121f; color:#9ad06a;
+    border:1px solid #4a4468; font-family:monospace; font-size:11px; }
+  .hint { color:#8a84a8; font-size:12px; margin:6px 0; }
+</style>
+</head>
+<body>
+<h1>GOBLIN ATE MY BACON — level editor</h1>
+<div id="toolbar">
+  <span>Paint:</span>
+  <button data-tile="0">0 Erase</button>
+  <button data-tile="1" class="active">1 Brick</button>
+  <button data-tile="2">2 Platform (jump-thru)</button>
+  <button data-tile="3">3 Spike</button>
+  <button data-tile="4">4 Spawn</button>
+  <button data-tile="5">5 Exit</button>
+  <span style="margin-left:12px">Width:</span>
+  <select id="widthSel">
+    <option value="30">30 (1 screen)</option>
+    <option value="60">60 (2 screens)</option>
+    <option value="90">90 (3 screens)</option>
+  </select>
+  <button id="clearBtn">Clear</button>
+  <button id="exportBtn">Export JSON</button>
+  <button id="downloadBtn">Download .json</button>
+  <button id="importBtn">Import from box</button>
+</div>
+<div class="hint">Left-click/drag = paint · Right-click/drag = erase · Spawn &amp; Exit are unique (placing again moves them) · Height fixed at 17 tiles</div>
+<div id="wrap"><canvas id="cv"></canvas></div>
+<div id="io">
+  <div class="hint">Level JSON (export writes here; paste here then Import):</div>
+  <textarea id="jsonBox" spellcheck="false"></textarea>
+</div>
+
+<script>
+const H = 17, TS = 28; // display tile size in editor
+let W = 30;
+let tiles = [];           // tiles[y][x] = 0..3 (spawn/exit stored separately)
+let spawn = null, exit_ = null;
+let brush = 1, painting = false, erasing = false;
+
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const COLORS = { 0:'#14121f', 1:'#7a6a55', 2:'#5a7ab0', 3:'#c05050' };
+
+function newGrid(w) {
+  W = w;
+  tiles = Array.from({length:H}, () => Array(w).fill(0));
+  spawn = null; exit_ = null;
+  cv.width = W*TS; cv.height = H*TS;
+  draw();
+}
+
+function draw() {
+  ctx.fillStyle = COLORS[0];
+  ctx.fillRect(0,0,cv.width,cv.height);
+  for (let y=0;y<H;y++) for (let x=0;x<W;x++) {
+    const t = tiles[y][x];
+    if (t===1) { ctx.fillStyle=COLORS[1]; ctx.fillRect(x*TS,y*TS,TS,TS); }
+    if (t===2) { ctx.fillStyle=COLORS[2]; ctx.fillRect(x*TS, y*TS, TS, Math.floor(TS/3)); }
+    if (t===3) { // spike triangle
+      ctx.fillStyle=COLORS[3]; ctx.beginPath();
+      ctx.moveTo(x*TS, (y+1)*TS); ctx.lineTo(x*TS+TS/2, y*TS+4); ctx.lineTo((x+1)*TS,(y+1)*TS);
+      ctx.closePath(); ctx.fill();
+    }
+  }
+  // grid lines + screen boundaries
+  ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+  for (let x=0;x<=W;x++){ ctx.beginPath(); ctx.moveTo(x*TS,0); ctx.lineTo(x*TS,H*TS); ctx.stroke(); }
+  for (let y=0;y<=H;y++){ ctx.beginPath(); ctx.moveTo(0,y*TS); ctx.lineTo(W*TS,y*TS); ctx.stroke(); }
+  ctx.strokeStyle = 'rgba(154,208,106,0.35)';
+  for (let x=30;x<W;x+=30){ ctx.beginPath(); ctx.moveTo(x*TS,0); ctx.lineTo(x*TS,H*TS); ctx.stroke(); }
+  // spawn / exit markers
+  ctx.font = 'bold ' + (TS-8) + 'px monospace';
+  ctx.textAlign='center'; ctx.textBaseline='middle';
+  if (spawn){ ctx.fillStyle='#9ad06a'; ctx.fillText('S', spawn[0]*TS+TS/2, spawn[1]*TS+TS/2); }
+  if (exit_){ ctx.fillStyle='#e8c050'; ctx.fillText('E', exit_[0]*TS+TS/2, exit_[1]*TS+TS/2); }
+}
+
+function paintAt(e, erase) {
+  const r = cv.getBoundingClientRect();
+  const x = Math.floor((e.clientX - r.left) / TS);
+  const y = Math.floor((e.clientY - r.top) / TS);
+  if (x<0||y<0||x>=W||y>=H) return;
+  const t = erase ? 0 : brush;
+  if (t===4) { spawn=[x,y]; tiles[y][x]=0; }
+  else if (t===5) { exit_=[x,y]; tiles[y][x]=0; }
+  else {
+    tiles[y][x] = t;
+    if (spawn && spawn[0]===x && spawn[1]===y && t!==0) spawn=null;
+    if (exit_ && exit_[0]===x && exit_[1]===y && t!==0) exit_=null;
+  }
+  draw();
+}
+
+cv.addEventListener('contextmenu', e => e.preventDefault());
+cv.addEventListener('mousedown', e => {
+  painting = true; erasing = (e.button===2); paintAt(e, erasing);
+});
+window.addEventListener('mouseup', () => painting=false);
+cv.addEventListener('mousemove', e => { if (painting) paintAt(e, erasing); });
+
+document.querySelectorAll('[data-tile]').forEach(b => b.addEventListener('click', () => {
+  brush = +b.dataset.tile;
+  document.querySelectorAll('[data-tile]').forEach(x=>x.classList.remove('active'));
+  b.classList.add('active');
+}));
+
+document.getElementById('widthSel').addEventListener('change', e => {
+  if (confirm('Changing width clears the grid. Continue?')) newGrid(+e.target.value);
+  else e.target.value = W;
+});
+document.getElementById('clearBtn').addEventListener('click', () => {
+  if (confirm('Clear the whole level?')) newGrid(W);
+});
+
+function levelJSON() {
+  return JSON.stringify({ width:W, height:H, spawn:spawn, exit:exit_, tiles:tiles });
+}
+document.getElementById('exportBtn').addEventListener('click', () => {
+  if (!spawn || !exit_) alert('Warning: level has no ' + (!spawn?'SPAWN ':'') + (!exit_?'EXIT':'') + ' — exporting anyway.');
+  document.getElementById('jsonBox').value = levelJSON();
+});
+document.getElementById('downloadBtn').addEventListener('click', () => {
+  const name = prompt('Filename:', 'level-01.json'); if (!name) return;
+  const blob = new Blob([levelJSON()], {type:'application/json'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  URL.revokeObjectURL(a.href);
+});
+document.getElementById('importBtn').addEventListener('click', () => {
+  try {
+    const d = JSON.parse(document.getElementById('jsonBox').value);
+    if (!d.tiles || !d.width) throw 0;
+    W = d.width;
+    document.getElementById('widthSel').value = String(W);
+    tiles = d.tiles; spawn = d.spawn || null; exit_ = d.exit || null;
+    cv.width = W*TS; cv.height = H*TS;
+    draw();
+  } catch { alert('Could not parse JSON in the box.'); }
+});
+
+newGrid(30);
+</script>
+</body>
+</html>
