@@ -11,7 +11,7 @@ const PLAYER_SPEED = 130;        // methodical walk
 const GRAVITY = 1400;
 
 // Charge jump — hand-rolled parabolic arc, Jump King style
-const JUMP_ANGLE_DEG = 45;       // launch angle, mirrored by facing
+const JUMP_ANGLE_DEG = 65;       // launch angle, mirrored by facing
 const JUMP_CHARGE_TIME = 500;    // ms to reach full power
 const JUMP_MIN_POWER = 220;      // min launch speed (quick tap)
 const JUMP_MAX_POWER = 560;      // max launch speed (full charge)

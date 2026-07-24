@@ -38,7 +38,7 @@ function createPlayer(scene, x, y) {
   return p;
 }
 
-// ---- helpers ----
+// ---- input helpers ----
 
 function jumpPressed() {
   return Phaser.Input.Keyboard.JustDown(cursors.space)
@@ -55,6 +55,10 @@ function jumpReleased() {
 }
 function downHeld() {
   return cursors.down.isDown || wasd.down.isDown;
+}
+function downPressed() {
+  return Phaser.Input.Keyboard.JustDown(cursors.down)
+      || Phaser.Input.Keyboard.JustDown(wasd.down);
 }
 
 // ---- main update ----
@@ -77,12 +81,12 @@ function updatePlayer() {
   if (moveDir !== 0) player.facing = moveDir;
 
   switch (player.state) {
-    case STATE.WALK:       updateWalk(moveDir, onGround); break;
-    case STATE.CHARGE_JUMP: updateChargeJump(onGround); break;
-    case STATE.JUMP_ARC:   updateJumpArc(onGround); break;
-    case STATE.BALL:       updateBall(moveDir, onGround); break;
-    case STATE.BALL_CHARGE: updateBallCharge(); break;
-    case STATE.BALL_LAUNCH: updateBallLaunch(onGround); break;
+    case STATE.WALK:         updateWalk(moveDir, onGround); break;
+    case STATE.CHARGE_JUMP:  updateChargeJump(moveDir, onGround); break;
+    case STATE.JUMP_ARC:     updateJumpArc(moveDir, onGround); break;
+    case STATE.BALL:         updateBall(moveDir, onGround); break;
+    case STATE.BALL_CHARGE:  updateBallCharge(moveDir); break;
+    case STATE.BALL_LAUNCH:  updateBallLaunch(onGround); break;
   }
 }
 
@@ -91,32 +95,30 @@ function updatePlayer() {
 function updateWalk(moveDir, onGround) {
   player.body.setVelocityX(moveDir * PLAYER_SPEED);
 
-  // hold DOWN to enter ball mode
-  if (downHeld() && coinState.ball > 0) {
-    if (!player._ballHoldStart) player._ballHoldStart = game.loop.time;
-    if (game.loop.time - player._ballHoldStart >= 200) {
-      coinState.spend('ball');
-      enterBall();
-    }
-  } else {
-    player._ballHoldStart = 0;
+  // toggle ball mode on DOWN press (costs coin)
+  if (downPressed() && coinState.ball > 0) {
+    coinState.spend('ball');
+    enterBall();
+    return;
   }
 
-  // press jump → start charging (ground only)
+  // press jump → start charging
   if (jumpPressed() && onGround && coinState.jump > 0) {
     player.state = STATE.CHARGE_JUMP;
     player.chargeTime = 0;
-    player.body.setVelocity(0, 0);
   }
 }
 
-// ===== CHARGE_JUMP =====
+// ===== CHARGE_JUMP (ground or air) =====
 
-function updateChargeJump(_onGround) {
+function updateChargeJump(moveDir, onGround) {
+  // walk while charging (ground), steer while charging (air)
+  player.body.setVelocityX(moveDir * PLAYER_SPEED);
+  // gravity pulls naturally — no freeze
+
   if (jumpHeld()) {
     player.chargeTime += game.loop.delta;
     if (player.chargeTime > JUMP_CHARGE_TIME) player.chargeTime = JUMP_CHARGE_TIME;
-    // squash visual
     const t = player.chargeTime / JUMP_CHARGE_TIME;
     player.setScale(1 + t * 0.15, 1 - t * 0.25);
     const g = Math.floor(0xb0 + t * (0xff - 0xb0));
@@ -154,12 +156,13 @@ function fireWalkJump() {
 
 // ===== JUMP_ARC =====
 
-function updateJumpArc(onGround) {
+function updateJumpArc(moveDir, onGround) {
   player.arcTime += game.loop.delta / 1000;
 
   if (onGround && player.arcTime > 0.1) { landArc(); return; }
   if (player.body.blocked.left || player.body.blocked.right) { landArc(); return; }
 
+  // air jump → charge mid-air (gravity continues, no freeze)
   if (jumpPressed() && coinState.jump > 0) {
     const dist = Math.abs(player.arcTime - player.apexTime);
     if (dist < APEX_WINDOW / 2000) {
@@ -168,11 +171,11 @@ function updateJumpArc(onGround) {
     } else {
       player.apexChain = 0;
     }
+    // transition to charge: keep current velocity, re-enable gravity
     player.state = STATE.CHARGE_JUMP;
     player.chargeTime = 0;
-    player.body.setVelocity(0, 0);
     player.body.setAcceleration(0, 0);
-    player.body.setAllowGravity(false);
+    player.body.setAllowGravity(true);
   }
 }
 
@@ -202,6 +205,7 @@ function showApexFx() {
 function enterBall() {
   player.state = STATE.BALL;
   player.setVisible(false);
+  player.ballGfx.setPosition(player.x, player.y); // fix teleport: sync position immediately
   player.ballGfx.setVisible(true);
   player.body.setBounce(BALL_BOUNCE, BALL_BOUNCE);
   player.body.setMaxVelocity(BALL_MAX_SPEED, 99999);
@@ -229,8 +233,8 @@ function updateBall(moveDir, onGround) {
     body.setDragX(BALL_DRAG);
   }
 
-  // exit: release DOWN while grounded
-  if (onGround && !downHeld()) { exitBall(); return; }
+  // toggle back to walk on DOWN press (free)
+  if (onGround && downPressed()) { exitBall(); return; }
 
   // charge jump from ball (costs coin)
   if (jumpPressed() && coinState.ball > 0) {
@@ -238,7 +242,6 @@ function updateBall(moveDir, onGround) {
     player.state = STATE.BALL_CHARGE;
     player.chargeTime = 0;
     body.setAccelerationX(0);
-    body.setVelocity(0, 0);
     body.setDragX(0);
   }
 
@@ -247,7 +250,16 @@ function updateBall(moveDir, onGround) {
 
 // ===== BALL_CHARGE =====
 
-function updateBallCharge() {
+function updateBallCharge(moveDir) {
+  // steer while charging (no freeze — gravity continues)
+  if (moveDir !== 0) {
+    player.body.setAccelerationX(moveDir * BALL_ACCEL);
+    player.body.setDragX(0);
+  } else {
+    player.body.setAccelerationX(0);
+    player.body.setDragX(BALL_DRAG);
+  }
+
   if (jumpHeld()) {
     player.chargeTime += game.loop.delta;
     if (player.chargeTime > BALL_CHARGE_TIME) player.chargeTime = BALL_CHARGE_TIME;
@@ -302,9 +314,8 @@ function updateBallLaunch(onGround) {
     coinState.spend('ball');
     player.state = STATE.BALL_CHARGE;
     player.chargeTime = 0;
-    body.setVelocity(0, 0);
     body.setAcceleration(0, 0);
-    body.setAllowGravity(false);
+    body.setAllowGravity(true);
   }
 
   drawBall();

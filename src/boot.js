@@ -45,53 +45,26 @@ function create() {
   platformGroup.add(ground);
 
   // ---- tile-aligned platforms ----
-  // surface Y values are multiples of TILE_SIZE from ground top
-  addSolidPlat(this, 160, surfY(3),  96);   // 3 tiles up, left side
-  addSolidPlat(this, 400, surfY(2),  96);   // 2 tiles up, mid
-  addSolidPlat(this, 640, surfY(4),  80);   // 4 tiles up, right
-  addSolidPlat(this, 800, surfY(6),  64);   // 6 tiles up, high right
+  addSolidPlat(this, 300, surfY(3),  96);   // 3 tiles up
+  addSolidPlat(this, 550, surfY(5),  96);   // 5 tiles up
+  addSolidPlat(this, 200, surfY(7),  64);   // 7 tiles up
 
-  addJumpThrough(this, 300, surfY(3),  140); // jump-through
-  addJumpThrough(this, 560, surfY(5),  120);
-
-  // ---- wall (column 26, from row 8 to ground) ----
-  const wallH = 9 * TILE_SIZE; // rows 8-16
-  const wallY = GROUND_TOP - wallH / 2;
-  const wall = this.add.rectangle(26.5 * TILE_SIZE, wallY, 16, wallH, 0x5a4a3a);
-  this.physics.add.existing(wall, true);
-  platformGroup.add(wall);
-
-  // ---- stair ramp (1-tile steps, left-to-right) ----
-  addStairRamp(this, 9 * TILE_SIZE, GROUND_TOP, 6, TILE_SIZE, TILE_SIZE);
+  addJumpThrough(this, 450, surfY(4),  120);
+  addJumpThrough(this, 700, surfY(6),  100);
 
   // ---- spikes (ground-level strip, tile columns 22–26) ----
   createHazardGroup(this);
   for (let tx = 22; tx <= 26; tx++) addSpike(this, tx);
 
-  // ---- height labels ----
-  const labelStyle = { fontFamily: 'monospace', fontSize: '9px', color: '#888' };
-  for (let tilesUp = 1; tilesUp <= 8; tilesUp++) {
-    const y = surfY(tilesUp);
-    this.add.text(4, y - 6, tilesUp + 't', labelStyle).setDepth(10);
-    // subtle dashed line across screen at this height
-    const dash = this.add.graphics();
-    dash.setDepth(0);
-    dash.lineStyle(1, 0x333333, 0.12);
-    for (let dx = 0; dx < GAME_WIDTH; dx += 8) {
-      dash.beginPath();
-      dash.moveTo(dx, y);
-      dash.lineTo(dx + 4, y);
-      dash.strokePath();
-    }
+  // ---- debug grid (every 2 tiles) ----
+  const grid = this.add.graphics();
+  grid.setDepth(0);
+  grid.lineStyle(1, 0x222222, 0.15);
+  for (let x = 0; x <= GAME_WIDTH; x += TILE_SIZE * 2) {
+    grid.beginPath(); grid.moveTo(x, 0); grid.lineTo(x, GAME_HEIGHT); grid.strokePath();
   }
-
-  // ---- tile coord labels (light, every 2 tiles) ----
-  for (let tx = 0; tx < 30; tx += 2) {
-    for (let ty = 0; ty < 17; ty += 2) {
-      this.add.text(tx * TILE_SIZE + 1, ty * TILE_SIZE + 1, tx + ',' + ty, {
-        fontFamily: 'monospace', fontSize: '7px', color: '#2a2a2a'
-      }).setDepth(200);
-    }
+  for (let y = 0; y <= GAME_HEIGHT; y += TILE_SIZE * 2) {
+    grid.beginPath(); grid.moveTo(0, y); grid.lineTo(GAME_WIDTH, y); grid.strokePath();
   }
 
   // ---- input ----
@@ -146,16 +119,6 @@ function addJumpThrough(scene, x, y, w) {
   platformGroup.add(plat);
 }
 
-function addStairRamp(scene, startX, groundTop, steps, stepW, stepH) {
-  for (let i = 0; i < steps; i++) {
-    const rx = startX + i * stepW + stepW / 2;
-    const ry = groundTop - i * stepH - stepH / 2;
-    const rect = scene.add.rectangle(rx, ry, stepW, stepH, 0x5a4a3a);
-    scene.physics.add.existing(rect, true);
-    platformGroup.add(rect);
-  }
-}
-
 function platformProcess(_player, plat) {
   if (!plat.isOneWay) return true;
   return player.body.velocity.y >= 0 && player.body.bottom <= plat.body.top + 6;
@@ -169,8 +132,10 @@ function update() {
 
   if (player._debugText) {
     let info = player.state;
-    if (player.state === 'chargeJump' || player.state === 'ballCharge') {
+    if (player.state === 'chargeJump') {
       info += ' ' + Math.round(player.chargeTime / JUMP_CHARGE_TIME * 100) + '%';
+    } else if (player.state === 'ballCharge') {
+      info += ' ' + Math.round(player.chargeTime / BALL_CHARGE_TIME * 100) + '%';
     }
     if (player.apexChain > 0) info += ' x' + player.apexChain;
     player._debugText.setText(info);
